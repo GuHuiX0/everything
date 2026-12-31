@@ -48,7 +48,7 @@ func setup(t *testing.T) (cfg config.Config, root string) {
 	cfg.SaveInterval = config.Duration(100 * time.Millisecond)
 	cfg.DataDir = filepath.Join(base, "data")
 	must(t, cfg.Resolve())
-	return cfg, root
+	return cfg, cfg.Roots[0] // without short names, which TEMP can contain on Windows
 }
 
 func run(t *testing.T, cfg config.Config) *Engine {

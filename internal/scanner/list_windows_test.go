@@ -3,6 +3,7 @@ package scanner
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -15,7 +16,7 @@ import (
 )
 
 // info is what the os package returns for the different kinds of reparse
-// points. Creating real ones needs OneDrive or special privileges.
+// points. Creating most of them needs OneDrive or special privileges.
 type info struct {
 	mode  fs.FileMode
 	attrs uint32
@@ -47,6 +48,26 @@ func TestClassify(t *testing.T) {
 		if keep, descend := classify(c.info); keep != c.keep || descend != c.descend {
 			t.Errorf("%s: keep %v, descend %v", c.what, keep, descend)
 		}
+	}
+}
+
+// TestJunction makes a directory contain itself.
+func TestJunction(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "real", "f"))
+	link := filepath.Join(root, "junction")
+	out, err := exec.Command("cmd", "/c", "mklink", "/J", link, root).CombinedOutput()
+	if _, missing := os.Stat(filepath.Join(link, "real", "f")); missing != nil {
+		t.Skipf("cannot create junctions here: %v %s", err, out) // Wine
+	}
+	defer os.Remove(link)
+	ig := mustIgnore(t)
+	l, err := List(root, ig)
+	if err != nil || len(l.Entries) != 1 || len(l.Subdirs) != 1 || l.Subdirs[0] != "real" {
+		t.Errorf("got %+v, %v", l, err)
+	}
+	if e, ok, descend, err := Stat(link, ig); err != nil || ok || descend {
+		t.Errorf("got %+v, %v, %v, %v", e, ok, descend, err)
 	}
 }
 

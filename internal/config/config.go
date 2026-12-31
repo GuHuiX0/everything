@@ -189,7 +189,7 @@ func (c *Config) Resolve() error {
 			if err != nil {
 				return fmt.Errorf("ignore rule %q: %w", r, err)
 			}
-			c.Ignore[i] = filepath.Clean(p)
+			c.Ignore[i] = realName(filepath.Clean(p))
 		}
 	}
 	ig, err := scanner.NewIgnore(c.Ignore)
@@ -209,7 +209,7 @@ func (c *Config) Resolve() error {
 		if err != nil {
 			return fmt.Errorf("root %q: %w", r, err)
 		}
-		roots = append(roots, p)
+		roots = append(roots, realName(p))
 	}
 	// A root inside another one is indexed anyway - unless an ignored directory
 	// lies in between, as in %USERPROFILE% and %USERPROFILE%\AppData\Roaming\X.
@@ -261,10 +261,20 @@ func checkLoopback(addr string) error {
 	return nil
 }
 
-// isPathRule tells a path in the ignore list from a name, which may end in a
-// separator but not contain one.
+// isPathRule tells paths from names. A variable is a path even if nothing comes
+// after it, as in %TEMP%.
 func isPathRule(rule string) bool {
-	return strings.Contains(strings.TrimRight(filepath.ToSlash(rule), "/"), "/")
+	rule = strings.TrimRight(filepath.ToSlash(rule), "/")
+	return strings.Contains(rule, "/") ||
+		runtime.GOOS == "windows" && len(rule) > 2 && rule[0] == '%' && rule[len(rule)-1] == '%'
+}
+
+// realName replaces 8.3 short names if path exists. %TEMP% often has one, such as
+// C:\Users\FIRSTN~1. Paths are compared as text, so it matters how they are
+// written.
+func realName(path string) string {
+	path, _ = fspath.Long(filepath.VolumeName(path)+string(fspath.Sep), path)
+	return path
 }
 
 // expand replaces a leading ~ and environment variables. A variable that is not

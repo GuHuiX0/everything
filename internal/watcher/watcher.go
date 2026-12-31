@@ -204,20 +204,18 @@ func (w *Watcher) Close() {
 // changed is called by the source for each notification. It must not block, or
 // notifications would be lost in the kernel.
 func (w *Watcher) changed(root, path string, created bool) {
-	if long, ok := longName(path); ok {
+	if long, ok := fspath.Long(root, path); ok {
 		if !w.ignored(root, long) {
 			dir, name := fspath.Split(long)
 			w.pending.add(root, dir, name, created)
 		}
 		return
 	}
-	// A short name (PROGRA~1) of something that does not exist any more. List
-	// the closest directory whose real name can still be found out.
+	// The program that made the change has used a short name (PROGRA~1), and it
+	// does not exist any more. List the closest directory whose real name can
+	// still be found out. That is the root at the latest.
 	for dir, _ := fspath.Split(path); ; dir, _ = fspath.Split(dir) {
-		if _, inside := fspath.Rel(root, dir); !inside {
-			return // the root itself is gone
-		}
-		if long, ok := longName(dir); ok {
+		if long, ok := fspath.Long(root, dir); ok {
 			if !w.ignored(root, long) {
 				w.pending.add(root, long, "", false)
 			}

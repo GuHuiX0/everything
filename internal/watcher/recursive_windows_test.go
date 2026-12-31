@@ -1,9 +1,13 @@
 package watcher
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"unicode/utf16"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -14,69 +18,115 @@ func underWine() bool {
 	return windows.NewLazySystemDLL("ntdll.dll").NewProc("wine_get_version").Find() == nil
 }
 
-func TestLongName(t *testing.T) {
-	dir := t.TempDir()
-	long, _ := longName(dir) // TEMP itself may be a short name
-	check(t, os.Mkdir(filepath.Join(dir, "a long directory name"), 0o700))
-	write(t, filepath.Join(dir, "a long directory name", "file~1.with a long name"))
-	write(t, filepath.Join(dir, "x~y"))
+// TestParse decodes what Windows reports when a directory is renamed and then
+// used under its new name, which cannot be provoked under Wine.
+func TestParse(t *testing.T) {
+	root := t.TempDir()
+	w := start(t, Options{Mode: "off", Roots: []string{root}})
+	defer w.Close()
 
-	short := func(path string) string {
-		p, err := windows.UTF16PtrFromString(path)
-		check(t, err)
-		buf := make([]uint16, 1024)
-		n, err := windows.GetShortPathName(p, &buf[0], uint32(len(buf)))
-		check(t, err)
-		return windows.UTF16ToString(buf[:n])
-	}
-	full := filepath.Join(long, "a long directory name", "file~1.with a long name")
-	if s := short(full); s == full {
-		t.Log("this volume has no short names")
-	} else if got, ok := longName(s); !ok || got != full {
-		t.Errorf("longName(%q) = %q, %v", s, got, ok)
-	}
-	for _, c := range []struct {
-		path string
-		ok   bool
+	var buf []byte
+	last := 0
+	for _, rec := range []struct {
+		action uint32
+		name   string
 	}{
-		{full, true},
-		{filepath.Join(long, "x~y"), true},
-		{filepath.Join(long, "missing"), true}, // cannot be a short name
-		{filepath.Join(long, "missing~"), true},
-		{filepath.Join(long, "missing~x"), true},
-		{filepath.Join(long, "MISSIN~1"), false},
-		{filepath.Join(long, "x~y", "~MISSI~1.TXT"), false},
+		{windows.FILE_ACTION_REMOVED, `odd`}, // the next record has to be aligned
+		{windows.FILE_ACTION_RENAMED_OLD_NAME, `dir`},
+		{windows.FILE_ACTION_RENAMED_NEW_NAME, `new dir`},
+		{windows.FILE_ACTION_ADDED, `new dir\sub\ü 😀.txt`},
+		{windows.FILE_ACTION_MODIFIED, `new dir\sub\ü 😀.txt`},
+		{windows.FILE_ACTION_MODIFIED, `new dir\sub`},
 	} {
-		if got, ok := longName(c.path); ok != c.ok || got != c.path {
-			t.Errorf("longName(%q) = %q, %v, want %v", c.path, got, ok, c.ok)
+		for len(buf)%4 != 0 {
+			buf = append(buf, 0)
 		}
+		if len(buf) > 0 {
+			binary.LittleEndian.PutUint32(buf[last:], uint32(len(buf)-last))
+		}
+		last = len(buf)
+		name := utf16.Encode([]rune(rec.name))
+		buf = binary.LittleEndian.AppendUint32(buf, 0)
+		buf = binary.LittleEndian.AppendUint32(buf, rec.action)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(2*len(name)))
+		for _, u := range name {
+			buf = binary.LittleEndian.AppendUint16(buf, u)
+		}
+	}
+	r := &rootWatch{root: root, buf: make([]uint32, len(buf)/4+1)}
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(&r.buf[0])), len(buf)), buf)
+
+	r.parse(uint32(len(buf)), w)
+	b := <-w.Batches()
+	got := map[string]bool{}
+	for _, c := range b.Changes {
+		rel, _ := filepath.Rel(root, c.Path)
+		got[rel] = c.Created
+	}
+	want := map[string]bool{"odd": false, "dir": false, "new dir": true, `new dir\sub\ü 😀.txt`: true, `new dir\sub`: false}
+	if !reflect.DeepEqual(got, want) || b.Dirs != nil || b.Trees != nil {
+		t.Errorf("got %v and %+v, want %v", got, b, want)
+	}
+
+	r.parse(uint32(len(buf))-4, w) // the last name is cut off
+	if b := <-w.Batches(); len(b.Trees) != 1 || b.Trees[0] != root {
+		t.Errorf("damaged records: %+v", b)
 	}
 }
 
-// TestShortNames checks what is reported if a program uses short names.
+// shortName returns the 8.3 form of a path if the volume has such names.
+func shortName(t *testing.T, path string) string {
+	t.Helper()
+	p, err := windows.UTF16PtrFromString(path)
+	check(t, err)
+	buf := make([]uint16, 1024)
+	n, err := windows.GetShortPathName(p, &buf[0], uint32(len(buf)))
+	check(t, err)
+	return windows.UTF16ToString(buf[:n])
+}
+
+// TestShortNames checks that changes are reported under the real names, except
+// that the root stays as it was given.
 func TestShortNames(t *testing.T) {
-	root, _ := longName(t.TempDir())
-	check(t, os.MkdirAll(filepath.Join(root, "a long directory name"), 0o700))
-	w := start(t, Options{Mode: "off", Roots: []string{root}, Ignore: func(_, p string) bool {
-		return filepath.Base(p) == "ignored"
-	}})
+	for _, mode := range modes() {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			// The short forms of these have a digit after the ~, under Wine as well.
+			long := filepath.Join(t.TempDir(), "first.lastname14")
+			check(t, os.Mkdir(long, 0o700))
+			root := shortName(t, long)
+			sub := filepath.Join(root, "first.lastname15")
+			file := filepath.Join(sub, "file~1.with a long name")
+
+			w := start(t, Options{Mode: mode, Roots: []string{root}})
+			defer w.Close()
+			check(t, w.AddRoot(root), w.AddDir(root), os.Mkdir(sub, 0o700), w.AddDir(sub))
+			write(t, filepath.Join(shortName(t, sub), filepath.Base(file)))
+			expect(t, w, "create", "+"+file)
+			check(t, os.Remove(shortName(t, file)))
+			expect(t, w, "delete", file)
+		})
+	}
+}
+
+// TestGoneShortNames checks what is reported for a short name if there is no way
+// to find out what it stood for.
+func TestGoneShortNames(t *testing.T) {
+	root := t.TempDir()
+	dir, gone := filepath.Join(root, "a long directory name"), filepath.Join(root, "ROOT~1")
+	check(t, os.Mkdir(dir, 0o700))
+	w := start(t, Options{Mode: "off", Roots: []string{root, gone}})
 	defer w.Close()
-	w.changed(root, filepath.Join(root, "a long directory name", "GONE~1.TXT"), false)
-	b := <-w.Batches()
-	if len(b.Dirs) != 1 || b.Dirs[0].Path != filepath.Join(root, "a long directory name") || b.Changes != nil {
-		t.Errorf("got %+v", b)
-	}
-	w.changed(root, filepath.Join(root, "GONE~1", "GONE~2", "x"), false)
-	b = <-w.Batches()
-	if len(b.Dirs) != 1 || b.Dirs[0].Path != root || b.Changes != nil {
-		t.Errorf("got %+v", b)
-	}
-	gone := filepath.Join(root, "ROOT~1") // must not end up above the root
-	w.changed(gone, filepath.Join(gone, "GONE~1", "x"), false)
-	w.changed(root, filepath.Join(root, "x"), false)
-	b = <-w.Batches()
-	if len(b.Dirs) != 0 || len(b.Changes) != 1 {
-		t.Errorf("got %+v", b)
+	for _, c := range []struct{ root, path, list string }{
+		{root, filepath.Join(dir, "GONE~1.TXT"), dir},
+		{root, filepath.Join(root, "GONE~1", "GONE~2", "x"), root},
+		{gone, filepath.Join(gone, "GONE~1", "x"), gone}, // and nothing above it
+	} {
+		w.changed(c.root, c.path, false)
+		b := <-w.Batches()
+		if len(b.Dirs) != 1 || b.Dirs[0].Path != c.list || b.Changes != nil || b.Trees != nil {
+			t.Errorf("%s: got %+v, want %s", c.path, b, c.list)
+		}
 	}
 }
 

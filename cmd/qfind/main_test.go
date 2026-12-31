@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/GuHuiX0/everything/internal/config"
 	"github.com/GuHuiX0/everything/internal/engine"
 	"github.com/GuHuiX0/everything/internal/search"
 )
@@ -32,6 +33,11 @@ func setup(t *testing.T) *cli {
 	c.write("src", "main", "java", "Main.java")
 	c.write("node_modules", "ignored.js")
 	c.want(exitFound, "init", c.root)
+	cfg, err := config.Load(c.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.root = cfg.Roots[0] // without short names, which TEMP can contain on Windows
 	return c
 }
 
@@ -70,6 +76,7 @@ func (c *cli) want(code int, args ...string) (string, string) {
 
 func TestSearch(t *testing.T) {
 	c := setup(t)
+	// Only use words here that are not in the path of the temporary directory.
 	// The first search has to scan, all others use what it saved.
 	for range 2 {
 		if out, _ := c.want(exitFound, "quarterly"); out != "docs/quarterly.txt\ndocs/Quarterly Report.docx\n" {
@@ -88,8 +95,8 @@ func TestSearch(t *testing.T) {
 		{"qrtrlyrprt", "docs/Quarterly Report.docx\n", "Nothing contains exactly that. These names are similar.\n", exitFound},
 		{"qrtrlyrprt -exact", "", "", exitNothing},
 		{"ignored.js -exact", "", "", exitNothing},
-		{"search scan -exact", "", "", exitNothing},
-		{"-exact -- -n", "", "", exitNothing},
+		{"search scan status -exact", "", "", exitNothing},
+		{"-exact -- -zz", "", "", exitNothing},
 	} {
 		if out, err := c.want(tt.code, strings.Fields(tt.args)...); out != tt.out || err != tt.err {
 			t.Errorf("%s: got %q and %q, want %q and %q", tt.args, out, err, tt.out, tt.err)

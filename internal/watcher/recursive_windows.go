@@ -3,7 +3,6 @@ package watcher
 import (
 	"errors"
 	"os"
-	"strings"
 	"sync"
 	"unsafe"
 
@@ -205,36 +204,4 @@ func (s *recursiveSource) close() {
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
-}
-
-// longName replaces 8.3 short names such as PROGRA~1, which are reported if that
-// is what the program making the change has used. It reports false if path does
-// not exist, because then there is no way to find out.
-func longName(path string) (string, bool) {
-	i := strings.IndexByte(path, '~')
-	for i >= 0 && (i+1 == len(path) || path[i+1] < '0' || path[i+1] > '9') {
-		next := strings.IndexByte(path[i+1:], '~')
-		if next < 0 {
-			return path, true
-		}
-		i += 1 + next
-	}
-	if i < 0 {
-		return path, true
-	}
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return path, true
-	}
-	buf := make([]uint16, 1024)
-	for {
-		n, err := windows.GetLongPathName(p, &buf[0], uint32(len(buf)))
-		if err != nil {
-			return path, false
-		}
-		if int(n) <= len(buf) {
-			return windows.UTF16ToString(buf[:n]), true
-		}
-		buf = make([]uint16, n)
-	}
 }
