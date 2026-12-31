@@ -229,6 +229,56 @@ func TestDamagedFiles(t *testing.T) {
 	})
 }
 
+// TestLoadStops checks that nothing uses the database any more after Load has
+// failed. Recreate, which comes next, closes it and renames the file.
+func TestLoadStops(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "index.db"))
+	x := newIndex()
+	fill(x, 30, 100)
+	save(t, s, x)
+	// The first part fails at once, while the others are still being read.
+	if _, err := s.db.Exec(`UPDATE files SET is_dir = 2 WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for range 50 {
+		if _, err := s.Load(ctx, newIndex()); err == nil {
+			t.Fatal("wrong row accepted")
+		}
+		if n := s.db.Stats().InUse; n != 0 {
+			t.Fatalf("%d connections are still in use", n)
+		}
+	}
+}
+
+// TestRecreateFails checks that saving works again as soon as the damaged file
+// can be moved out of the way.
+func TestRecreateFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index.db")
+	s := open(t, path)
+	x := newIndex()
+	fill(x, 3, 3)
+	save(t, s, x)
+
+	obstacle := path + ".damaged"
+	if err := os.Mkdir(obstacle, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	x.Compact() // makes Save write everything
+	if err := s.Recreate(); err == nil {
+		t.Fatal("Recreate has replaced a directory")
+	}
+	if n, err := s.Save(ctx, x); err == nil || n != 0 {
+		t.Fatalf("Save = %d, %v", n, err)
+	}
+	if err := os.Remove(obstacle); err != nil {
+		t.Fatal(err)
+	}
+	if n := save(t, s, x); n != 1+3+9 {
+		t.Errorf("%d rows written afterwards", n)
+	}
+	checkSnapshot(t, path, x)
+}
+
 func TestFailedSaveIsRepeated(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "index.db")
 	s := open(t, path)

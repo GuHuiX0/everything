@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"modernc.org/sqlite"
@@ -66,7 +67,7 @@ var ErrDamaged = errors.New("snapshot is damaged")
 // Store is an open snapshot.
 type Store struct {
 	path string
-	db   *sql.DB
+	db   *sql.DB // nil after a Recreate that failed
 }
 
 // Open opens the snapshot at path and creates it if necessary. A file that is
@@ -129,7 +130,8 @@ func check(err error) error {
 }
 
 // Recreate replaces the snapshot with an empty one. The old file is kept as
-// index.db.damaged until the next time.
+// index.db.damaged until the next time. If that fails, for example because
+// another program is reading the file, the next Save tries it again.
 func (s *Store) Recreate() error {
 	if s.db != nil {
 		s.db.Close()
@@ -184,6 +186,10 @@ func (s *Store) Load(ctx context.Context, x *index.Index) (int, error) {
 }
 
 func (s *Store) load(ctx context.Context, conn *sql.Conn, x *index.Index) (n int, err error) {
+	// When this returns, whether it has worked or not, nothing may use the
+	// database any more: it might be closed next, and its file renamed.
+	var wg sync.WaitGroup
+	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var last int64
@@ -201,21 +207,21 @@ func (s *Store) load(ctx context.Context, conn *sql.Conn, x *index.Index) (n int
 		err  error
 	}
 	parts := make(chan chan part, min(readers, runtime.GOMAXPROCS(0))-1)
-	go func() {
+	wg.Go(func() {
 		defer close(parts)
 		for lo := int64(1); lo <= last; lo += loadBatch {
 			ch := make(chan part, 1)
-			go func() {
+			wg.Go(func() {
 				rows, err := s.read(ctx, lo, lo+loadBatch)
 				ch <- part{rows, err}
-			}()
+			})
 			select {
 			case parts <- ch:
 			case <-ctx.Done():
 				return
 			}
 		}
-	}()
+	})
 	l := x.NewLoader(int(last))
 	for ch := range parts {
 		p := <-ch
@@ -250,6 +256,11 @@ func (s *Store) read(ctx context.Context, lo, hi int64) ([]index.Row, error) {
 //
 // It must not run at the same time as another Save or x.Compact.
 func (s *Store) Save(ctx context.Context, x *index.Index) (int, error) {
+	if s.db == nil {
+		if err := s.Recreate(); err != nil {
+			return 0, err
+		}
+	}
 	ids, renumbered := x.TakeChanges()
 	if len(ids) == 0 && !renumbered {
 		return 0, nil

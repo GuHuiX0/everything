@@ -17,7 +17,6 @@ import (
 	"github.com/GuHuiX0/everything/internal/config"
 	"github.com/GuHuiX0/everything/internal/index"
 	"github.com/GuHuiX0/everything/internal/search"
-	"github.com/GuHuiX0/everything/internal/store"
 	"github.com/GuHuiX0/everything/internal/watcher"
 )
 
@@ -664,15 +663,37 @@ func TestDamagedSnapshot(t *testing.T) {
 		b[i] ^= 0xff
 	}
 	must(t, os.WriteFile(path, b, 0o600))
-	for range 2 {
-		e = run(t, cfg)
-		waitReady(t, e)
-		settle(t, e, "start with a damaged snapshot")
-		must(t, e.Close())
+	// The first time, the damaged file cannot be moved out of the way.
+	obstacle := path + ".damaged"
+	must(t, os.Mkdir(obstacle, 0o700))
+	e = run(t, cfg)
+	waitReady(t, e)
+	settle(t, e, "start with a damaged snapshot")
+	saves := func(want bool) {
+		t.Helper()
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+			st, err := e.Status(t.Context())
+			must(t, err)
+			if (st.SaveError == "") == want {
+				return
+			}
+			if time.Now().After(end) {
+				t.Fatalf("saving works is not %v, error %q", want, st.SaveError)
+			}
+		}
 	}
-	st, err := store.Open(path)
+	saves(false)
+	must(t, os.Remove(obstacle))
+	saves(true)
+	must(t, e.Close())
+
+	e = run(t, cfg)
+	st, err := e.Status(t.Context())
 	must(t, err)
-	must(t, st.Close())
+	if st.Files != 2000 || st.Current.IsZero() {
+		t.Errorf("the new snapshot is not complete: %+v", st)
+	}
+	must(t, e.Close())
 }
 
 func TestNoAccess(t *testing.T) {
