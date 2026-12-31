@@ -272,8 +272,8 @@ func TestPrint(t *testing.T) {
 		0: "0 B", 1023: "1023 B", 1024: "1.0 KB", 1536: "1.5 KB", 10189: "10 KB", 10 << 10: "10 KB",
 		1023 << 10: "1.0 MB", 1 << 20: "1.0 MB", 5 << 30: "5.0 GB", 1<<63 - 1: "8.0 EB",
 	} {
-		if got := bytes(n); got != want {
-			t.Errorf("bytes(%d) = %q, want %q", n, got, want)
+		if got := fileSize(n); got != want {
+			t.Errorf("fileSize(%d) = %q, want %q", n, got, want)
 		}
 	}
 	const evil = "/x/\x1b]0;title\x07\x9b31m\r\nname ü.txt"

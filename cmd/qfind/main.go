@@ -45,6 +45,10 @@ and *.docx works as expected. To search for a word like "scan", use
 
 `
 
+// The .syso files contain app.manifest. The linker adds them to the program.
+//
+//go:generate go run ../../tools/winres
+
 // version is set with -ldflags "-X main.version=1.2.3".
 var version = "dev"
 

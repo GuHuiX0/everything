@@ -60,7 +60,7 @@ func (p *printer) result(res search.Result) {
 		return
 	}
 	for _, h := range res.Hits {
-		path, size := h.Path, bytes(h.Size)
+		path, size := h.Path, fileSize(h.Size)
 		if h.IsDir {
 			size = "folder"
 			if !strings.HasSuffix(path, string(fspath.Sep)) {
@@ -82,7 +82,7 @@ func (p *printer) status(s engine.Status, dataDir, page string) {
 	row := func(name, format string, args ...any) {
 		p.line(fmt.Sprintf("%-9s ", name) + fmt.Sprintf(format, args...))
 	}
-	row("index", "%s in %s, %s", count(s.Files, "file"), count(s.Dirs, "folder"), bytes(int64(s.IndexBytes)))
+	row("index", "%s in %s, %s", count(s.Files, "file"), count(s.Dirs, "folder"), fileSize(int64(s.IndexBytes)))
 	for _, r := range s.Roots {
 		var notes []string
 		note := func(show bool, format string, args ...any) {
@@ -143,8 +143,8 @@ func count(n int, noun string) string {
 	return b.String()
 }
 
-// bytes returns a file size such as "1.5 MB".
-func bytes(n int64) string {
+// fileSize returns a size such as "1.5 MB".
+func fileSize(n int64) string {
 	const units = "KMGTPE"
 	if n < 1024 {
 		return fmt.Sprintf("%d B", n)
