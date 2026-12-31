@@ -212,6 +212,9 @@ func TestRestart(t *testing.T) {
 		t.Errorf("%d files in the snapshot, want 3", n.Files)
 	}
 	e = run(t, cfg)
+	if s, _ := e.Status(t.Context()); s.Files < 3 || s.Current.Before(when) {
+		t.Errorf("right after the start: %+v, snapshot is from %v", s, when)
+	}
 	waitReady(t, e)
 	settle(t, e, "after a restart")
 	if got := found(t, e, "report"); !slices.Equal(got, []string{"report.md", "report.new", "report.txt"}) {
@@ -223,6 +226,27 @@ func TestRestart(t *testing.T) {
 	cfg.Ignore = nil
 	if _, when, err = Snapshot(t.Context(), cfg); err != nil || !when.IsZero() {
 		t.Errorf("snapshot with other settings: %v, %v", when, err)
+	}
+	e = run(t, cfg)
+	if s, _ := e.Status(t.Context()); !s.Current.IsZero() && s.Roots[0].Scanned.IsZero() {
+		t.Errorf("claims to be complete before the scan is over: %+v", s)
+	}
+	waitReady(t, e)
+	if s, _ := e.Status(t.Context()); s.Current.IsZero() || s.Files != 5 {
+		t.Errorf("after the scan: %+v", s)
+	}
+	must(t, e.Close())
+
+	// Stopped again before there was time for a scan.
+	for i := range 20 {
+		cfg.Ignore = []string{fmt.Sprint("nothing", i)}
+		e = run(t, cfg)
+		must(t, e.Close())
+		_, when, err := Snapshot(t.Context(), cfg)
+		must(t, err)
+		if s := e.roots[0].get(); !when.IsZero() && s.Scanned.IsZero() {
+			t.Fatalf("snapshot is from %v without a scan: %+v", when, s)
+		}
 	}
 }
 
@@ -590,12 +614,39 @@ func TestRootComesAndGoes(t *testing.T) {
 
 func TestOneInstance(t *testing.T) {
 	cfg, _ := setup(t)
+	if Running(cfg.DataDir) {
+		t.Error("running before the start")
+	}
 	e := run(t, cfg)
 	if _, err := Start(cfg, slog.New(slog.DiscardHandler)); !errors.Is(err, ErrInUse) {
 		t.Errorf("second instance: %v", err)
 	}
+	if !Running(cfg.DataDir) {
+		t.Error("not running after the start")
+	}
 	must(t, e.Close())
-	must(t, run(t, cfg).Close())
+
+	// Asking must not get in the way of an instance that is starting.
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(100 * time.Microsecond):
+				Running(cfg.DataDir)
+			}
+		}
+	}()
+	for range 20 {
+		must(t, run(t, cfg).Close())
+	}
+	close(stop)
+	<-stopped
+	if Running(cfg.DataDir) {
+		t.Error("running after the end")
+	}
 }
 
 func TestDamagedSnapshot(t *testing.T) {

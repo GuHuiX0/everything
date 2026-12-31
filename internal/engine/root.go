@@ -42,6 +42,7 @@ type RootStatus struct {
 	Online   bool   `json:"online"`   // the directory exists
 	Scanning bool   `json:"scanning"` // it is being compared with the disk
 	Watched  bool   `json:"watched"`  // changes are being followed
+	checked  bool   // false until it is known whether the directory exists
 
 	// Scanned is when the last complete scan began and Took how long it went on.
 	Scanned time.Time     `json:"scanned,omitzero"`
@@ -102,12 +103,12 @@ func (e *Engine) tend(ctx context.Context, r *root) {
 				e.log.Warn("root directory is not available, keeping what is known about it", "root", r.path, "error", err)
 			}
 			known, missing = nil, true
-			r.set(func(s *RootStatus) { s.Online, s.Watched = false, false })
+			r.set(func(s *RootStatus) { s.Online, s.Watched, s.checked = false, false, true })
 			seen()
 		} else {
 			e.index.Upsert(r.path, index.Entry{IsDir: true, MTime: fi.ModTime().UnixNano()})
 			missing = false
-			r.set(func(s *RootStatus) { s.Online = true })
+			r.set(func(s *RootStatus) { s.Online, s.checked = true, true })
 			if known == nil || !os.SameFile(known, fi) {
 				r.dirty.Store(true) // new, back again, or replaced by another directory
 			}
@@ -181,7 +182,7 @@ func (e *Engine) current() time.Time {
 	for _, r := range e.roots {
 		s := r.get()
 		switch {
-		case s.Online && s.Scanned.IsZero():
+		case !s.checked || s.Online && s.Scanned.IsZero():
 			return e.loaded
 		case s.Online && (!s.Watched || s.Unwatched > 0 || r.dirty.Load()) && s.Scanned.Before(t):
 			t = s.Scanned

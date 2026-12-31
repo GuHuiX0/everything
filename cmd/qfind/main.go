@@ -60,8 +60,8 @@ const (
 )
 
 func main() {
-	// The index contains no pointers, so a garbage collection takes only a few
-	// milliseconds, however large it is. But it counts as live memory, and by
+	// The index contains no pointers, so a garbage collection takes less than a
+	// millisecond, however large it is. But it counts as live memory, and by
 	// default the heap may grow to twice that before the next collection.
 	if os.Getenv("GOGC") == "" {
 		debug.SetGCPercent(25)
@@ -69,7 +69,9 @@ func main() {
 	// SIGTERM is also what Go makes of the console window being closed and of
 	// the user logging off. There are a few seconds left to save the index.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop) // a second Ctrl+C ends the program at once
+	// If that takes too long, another Ctrl+C ends the program at once. Not right
+	// away, because holding the keys down for a moment sends more than one.
+	context.AfterFunc(ctx, func() { time.AfterFunc(3*time.Second, stop) })
 	os.Exit(run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -219,6 +221,9 @@ func (a *app) search(ctx context.Context, query string) (int, error) {
 	a.out.result(res)
 	if res.Total == 0 {
 		return exitNothing, nil
+	}
+	if a.out.json { // contains all of this
+		return exitFound, nil
 	}
 	if res.Fuzzy {
 		a.say("Nothing contains exactly that. These names are similar.")

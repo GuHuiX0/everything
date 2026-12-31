@@ -2,6 +2,7 @@
 
 package watcher
 
+// fsnotifyFixes is empty because the problems only exist on Windows.
 type fsnotifyFixes struct{}
 
 // add watches dir. Adding a directory again is cheap and repairs a watch that
