@@ -1,0 +1,5 @@
+# Build results
+/qfind
+*.exe
+*.test
+/dist/
