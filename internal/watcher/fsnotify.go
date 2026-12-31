@@ -73,13 +73,18 @@ func (s *fsnotifySource) drain(root string, r *fsnotifyRoot) {
 			if !ok {
 				return
 			}
-			s.sink.changed(root, ev.Name, ev.Has(fsnotify.Create))
+			// fsnotify stops watching a directory that is renamed. If there is
+			// one under this name now, it has to be added, like a new one.
+			s.sink.changed(root, ev.Name, ev.Has(fsnotify.Create|fsnotify.Rename))
 			if ev.Has(fsnotify.Rename) && s.confused(r, ev.Name) {
 				s.restart(root, r)
 			}
 		case err, ok := <-r.w.Errors:
 			if !ok {
 				return
+			}
+			if harmless(err) {
+				continue
 			}
 			// The usual one is ErrEventOverflow. Whatever else it is, there is
 			// no telling what has been missed.

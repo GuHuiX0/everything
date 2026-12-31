@@ -62,6 +62,8 @@ func (r *fsnotifyRoot) add(dir string) error {
 
 func (r *fsnotifyRoot) remove(string) {}
 
+func harmless(error) bool { return false }
+
 // confused reports whether renaming path makes fsnotify change the paths of
 // other watches.
 func (s *fsnotifySource) confused(r *fsnotifyRoot, path string) bool {

@@ -338,6 +338,7 @@ func TestFollowRenamed(t *testing.T) {
 			}
 			cfg, root := setup(t)
 			cfg.Watch = mode
+			cfg.Workers = 1 // makes the order of scans predictable
 			in := func(parts ...string) string { return filepath.Join(append([]string{root}, parts...)...) }
 			write(t, "x", root, "a", "b", "c", "f")
 			write(t, "x", root, "ab", "f")
@@ -363,6 +364,15 @@ func TestFollowRenamed(t *testing.T) {
 			settle(t, e, "rename in a busy directory")
 			write(t, "x", root, "other", "again", "b", "c", "i")
 			settle(t, e, "create after that")
+
+			// The new place is scanned first, being the first in the alphabet.
+			must(t, os.Rename(in("other", "again"), in("again")))
+			write(t, "x", root, "other", "again", "f")
+			settle(t, e, "move a directory and use its name again")
+			for _, dir := range []string{in("again", "b"), in("again", "b", "c"), in("other", "again")} {
+				write(t, "x", dir, "j")
+				settle(t, e, "create in "+dir)
+			}
 			scans(t, e, mode, 1)
 		})
 	}
