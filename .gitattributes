@@ -1,3 +1,6 @@
 # Git for Windows would change the line ends in a clone. Some tests compare files
 # byte by byte.
 * text=auto eol=lf
+
+# A copy of everything else, see README.md. GitHub does not show its changes.
+restore/gitingest.txt linguist-generated

@@ -38,6 +38,29 @@ github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec
 These ten are enough to build and test on Windows; tests on Linux also use `github.com/google/uuid v1.6.0`. Do not update
 `modernc.org/libc` on its own: SQLite works only with the version it was made for.
 
+### Without Git, from a single text file
+
+[gitingest.txt](restore/gitingest.txt) contains all files of this repository as text, in the format of
+[gitingest](https://gitingest.com). This is how to get them back on a machine that has Go but cannot clone the
+repository:
+
+1. Download `gitingest.txt` and [restore.go](restore/restore.go) into the same folder. On GitHub, open each of them and
+   choose *Download raw file*.
+2. In that folder, run:
+
+   ```powershell
+   go run restore.go
+   cd everything
+   go build -trimpath -ldflags "-s -w" -o qfind.exe ./cmd/qfind
+   ```
+
+The script writes only into the new folder `everything`, and a checksum shows whether anything was changed on the way. The
+modules listed above are not included; they come from Artifactory as usual.
+
+`gitingest.txt` is as old as the commit that it names in its second line. To write it again, commit your changes and run
+`go test ./restore -update`. Files from gitingest itself can be restored as well, but they lack the checksum, the icon and
+the contents of binary files. The script says what to do about that.
+
 ## Use
 
 ```
@@ -104,6 +127,7 @@ Parameters are `q`, `limit` (0 for all), `kind` (`files` or `dirs`) and `exact=1
 | [internal/engine](internal/engine) | keeps the index in step with the disk |
 | [internal/server](internal/server), [cmd/qfind](cmd/qfind) | search page, JSON interface and command line |
 | [tools/winres](tools/winres) | puts the manifest into the program |
+| [restore](restore) | turns a [single text file](#without-git-from-a-single-text-file) back into this folder |
 
 **Start.** The snapshot is loaded into memory and can be searched at once. Then every folder is compared with the disk in
 the background. Folders that cannot be read keep what is known about them, and nothing is deleted while a drive is
