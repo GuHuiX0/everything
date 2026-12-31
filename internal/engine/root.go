@@ -175,14 +175,14 @@ func (e *Engine) scan(ctx context.Context, r *root) bool {
 }
 
 // current returns the time up to which the index is known to agree with the
-// disk, or zero if a root has not been scanned yet.
+// disk. Before every root has been scanned that is up to the snapshot.
 func (e *Engine) current() time.Time {
 	t := time.Now()
 	for _, r := range e.roots {
 		s := r.get()
 		switch {
-		case s.Scanned.IsZero() && s.Online:
-			return time.Time{}
+		case s.Online && s.Scanned.IsZero():
+			return e.loaded
 		case s.Online && (!s.Watched || s.Unwatched > 0 || r.dirty.Load()) && s.Scanned.Before(t):
 			t = s.Scanned
 		}

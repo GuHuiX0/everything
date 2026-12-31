@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qfind</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <input id="query" type="search" autofocus autocomplete="off" spellcheck="false" aria-label="Search" aria-controls="hits"
+    placeholder="A few characters of the name, or of the path">
+  <select id="kind" aria-label="What to look for">
+    <option value="">Files and folders</option>
+    <option value="files">Files</option>
+    <option value="dirs">Folders</option>
+  </select>
+</header>
+<p id="summary" role="status"></p>
+<table>
+  <thead><tr><th scope="col">Name</th><th scope="col">Folder</th><th scope="col">Size</th><th scope="col">Modified</th></tr></thead>
+  <tbody id="hits"></tbody>
+</table>
+<footer>
+  <span id="status"></span>
+  <span>↑ ↓ to select, Enter or double click to copy the path</span>
+</footer>
+</body>
+</html>

@@ -1,0 +1,27 @@
+:root {
+  color-scheme: light dark;
+  --back: light-dark(#fff, #1c1d1f);
+  --text: light-dark(#1b1b1b, #e6e6e6);
+  --faint: light-dark(#666, #9a9a9a);
+  --line: light-dark(#ddd, #37393c);
+  --mark: light-dark(#dbe9ff, #2b4468);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--back); color: var(--text); font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+header { position: sticky; top: 0; display: flex; gap: 8px; padding: 12px 16px 8px; background: var(--back); }
+input, select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--back); color: inherit; }
+input { flex: 1; min-width: 0; font-size: 16px; }
+#summary { margin: 0; padding: 0 18px 8px; min-height: 29px; color: var(--faint); }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th { text-align: left; font-weight: 600; color: var(--faint); }
+th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+th:first-child, td:first-child { width: 36%; padding-left: 18px; }
+th:nth-child(3), td:nth-child(3) { width: 90px; text-align: right; font-variant-numeric: tabular-nums; }
+th:nth-child(4), td:nth-child(4) { width: 160px; padding-right: 18px; font-variant-numeric: tabular-nums; }
+td:nth-child(n+2) { color: var(--faint); }
+tbody tr { cursor: default; }
+tbody tr[aria-selected=true] { background: var(--mark); }
+footer { display: flex; justify-content: space-between; gap: 16px; padding: 10px 18px; color: var(--faint); }
+@media (max-width: 700px) {
+  th:nth-child(n+3), td:nth-child(n+3), footer span:last-child { display: none; }
+}

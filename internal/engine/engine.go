@@ -60,6 +60,8 @@ type Engine struct {
 	ready   chan struct{}
 	saveNow chan struct{}
 
+	loaded time.Time // up to when the snapshot was right, see Status.Current
+
 	mu      sync.Mutex
 	saved   time.Time
 	saveErr error
@@ -75,7 +77,11 @@ func Start(cfg config.Config, log *slog.Logger) (*Engine, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return nil, err
 	}
-	unlock, err := lockFile(filepath.Join(cfg.DataDir, "lock"))
+	unlock, err := lockFile(lockPath(cfg.DataDir), false)
+	for try := 0; try < 5 && errors.Is(err, ErrInUse); try++ { // may just be Running
+		time.Sleep(20 * time.Millisecond)
+		unlock, err = lockFile(lockPath(cfg.DataDir), false)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -125,6 +131,9 @@ func Start(cfg config.Config, log *slog.Logger) (*Engine, error) {
 func (e *Engine) load() {
 	begin := time.Now()
 	n, err := e.store.Load(context.Background(), e.index)
+	if err == nil {
+		e.loaded, err = e.store.LastScan(settings(e.cfg))
+	}
 	if err != nil {
 		e.log.Warn("cannot use the snapshot, starting over", "error", err)
 		e.index.Reset() // also makes the next Save write everything
@@ -148,6 +157,19 @@ func (e *Engine) Close() error {
 	err := errors.Join(e.saveErr, e.store.Close())
 	e.unlock()
 	return err
+}
+
+// Running reports whether an Engine is using a data directory, in whatever
+// process.
+func Running(dataDir string) bool {
+	if _, err := os.Stat(lockPath(dataDir)); err != nil {
+		return false
+	}
+	unlock, err := lockFile(lockPath(dataDir), true)
+	if err == nil {
+		unlock()
+	}
+	return errors.Is(err, ErrInUse)
 }
 
 // Ready is closed when every root was compared with the disk once or found to be
@@ -193,6 +215,7 @@ func Snapshot(ctx context.Context, cfg config.Config) (*index.Index, time.Time, 
 }
 
 func databasePath(cfg config.Config) string { return filepath.Join(cfg.DataDir, "index.db") }
+func lockPath(dataDir string) string        { return filepath.Join(dataDir, "lock") }
 
 // settings is everything that determines what ends up in the snapshot.
 func settings(cfg config.Config) string {
@@ -220,22 +243,27 @@ func (e *Engine) rootOf(path string) *root {
 
 // Status describes what an Engine is doing.
 type Status struct {
-	Files      int          `json:"files"`
-	Dirs       int          `json:"dirs"`
-	IndexBytes int          `json:"index_bytes"`
-	Watch      string       `json:"watch"`        // see config.Config
-	Watched    int          `json:"watched_dirs"` // directories with a watch of their own
-	Roots      []RootStatus `json:"roots"`
-	Unsaved    int          `json:"unsaved"` // changes since the last save
-	Saved      time.Time    `json:"saved,omitzero"`
-	SaveError  string       `json:"save_error,omitempty"`
+	Files      int `json:"files"`
+	Dirs       int `json:"dirs"`
+	IndexBytes int `json:"index_bytes"`
+
+	// Current says up to when the index is known to be right. It is zero, and
+	// the index incomplete, before the very first scan is finished.
+	Current time.Time `json:"current,omitzero"`
+
+	Watch     string       `json:"watch"`        // see config.Config
+	Watched   int          `json:"watched_dirs"` // directories with a watch of their own
+	Roots     []RootStatus `json:"roots"`
+	Unsaved   int          `json:"unsaved"` // changes since the last save
+	Saved     time.Time    `json:"saved,omitzero"`
+	SaveError string       `json:"save_error,omitempty"`
 }
 
 // Status returns the current status. The error is always nil.
 func (e *Engine) Status(context.Context) (Status, error) {
 	x := e.index.Stats()
 	s := Status{
-		Files: x.Files, Dirs: x.Dirs, IndexBytes: x.Bytes, Unsaved: x.Unsaved,
+		Files: x.Files, Dirs: x.Dirs, IndexBytes: x.Bytes, Unsaved: x.Unsaved, Current: e.current(),
 		Watch: e.watch.Mode(), Watched: e.watch.Watched(),
 	}
 	for _, r := range e.roots {
