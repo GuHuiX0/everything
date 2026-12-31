@@ -214,52 +214,62 @@ func (a *app) init(dataDir string, dirs []string) error {
 
 // search answers a single query.
 func (a *app) search(ctx context.Context, query string) (int, error) {
-	res, err := a.find(ctx, query)
+	res, saved, err := a.find(ctx, query)
 	if err != nil {
 		return 0, err
 	}
 	a.out.result(res)
+	if !a.out.json { // which contains all of this
+		if res.Total == 0 {
+			a.say("Nothing found.")
+		}
+		if res.Fuzzy {
+			a.say("Nothing contains exactly that. These names are similar.")
+		}
+		if more := res.Total - len(res.Hits); more > 0 {
+			a.say("%s more, use -n 0 to see all of them.", count(more, "result"))
+		}
+	}
+	// What was not found may just be newer than the index.
+	if !saved.IsZero() && (res.Total == 0 || res.Fuzzy || time.Since(saved) > 10*time.Minute) {
+		a.say("The index is from %s. \"qfind scan\" updates it, \"qfind serve\" keeps it up to date.", saved.Local().Format(timeFormat))
+	}
 	if res.Total == 0 {
 		return exitNothing, nil
-	}
-	if a.out.json { // contains all of this
-		return exitFound, nil
-	}
-	if res.Fuzzy {
-		a.say("Nothing contains exactly that. These names are similar.")
-	}
-	if more := res.Total - len(res.Hits); more > 0 {
-		a.say("%s more, use -n 0 to see all of them.", count(more, "result"))
 	}
 	return exitFound, nil
 }
 
-func (a *app) find(ctx context.Context, query string) (search.Result, error) {
+// find asks the process that keeps the index up to date. If there is none, it
+// looks into the saved index and also returns how old that is.
+func (a *app) find(ctx context.Context, query string) (res search.Result, saved time.Time, err error) {
 	c := a.connect(ctx)
 	if c != nil {
 		if s, err := c.Status(ctx); err == nil && s.Current.IsZero() {
 			a.say("The first scan is still running. Results are incomplete.")
 		}
-		return c.Search(ctx, query, a.opt)
+		res, err = c.Search(ctx, query, a.opt)
+		return res, saved, err
 	}
-	x, when, err := engine.Snapshot(ctx, a.cfg)
+	x, saved, err := engine.Snapshot(ctx, a.cfg)
 	if err != nil {
 		a.log.Warn("cannot use the snapshot", "error", err)
+		saved = time.Time{}
 	}
-	if err != nil || when.IsZero() {
+	if saved.IsZero() {
 		e, err := a.scanned(ctx)
 		if err == nil {
 			defer a.close(e)
-			return e.Search(ctx, query, a.opt)
+			res, err = e.Search(ctx, query, a.opt)
+			return res, saved, err
 		}
 		if !errors.Is(err, engine.ErrInUse) || x == nil {
-			return search.Result{}, err
+			return res, saved, err
 		}
 		a.say("Another qfind is still building the index. Results are incomplete.")
-	} else if age := time.Since(when); age > 10*time.Minute {
-		a.say("The index is from %s. \"qfind serve\" keeps it up to date.", when.Local().Format(timeFormat))
 	}
-	return engine.Search(ctx, x, query, a.opt)
+	res, err = engine.Search(ctx, x, query, a.opt)
+	return res, saved, err
 }
 
 // connect returns a client for the process that owns the index, or nil if there

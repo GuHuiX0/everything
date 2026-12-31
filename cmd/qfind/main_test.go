@@ -83,6 +83,9 @@ func TestSearch(t *testing.T) {
 			t.Errorf("got %q", out)
 		}
 	}
+	// Who does not find something has to know that the index can be out of date.
+	const old = "The index is from DATE. \"qfind scan\" updates it, \"qfind serve\" keeps it up to date.\n"
+	date := regexp.MustCompile(`\d{4}-\d\d-\d\d \d\d:\d\d`)
 	for _, tt := range []struct {
 		args, out, err string
 		code           int
@@ -92,13 +95,14 @@ func TestSearch(t *testing.T) {
 		{"-n 0 quarterly", "docs/quarterly.txt\ndocs/Quarterly Report.docx\n", "", exitFound},
 		{"main/java -dirs", "src/main/java/\n", "", exitFound},
 		{"-files main/java", "src/main/java/Main.java\n", "", exitFound},
-		{"qrtrlyrprt", "docs/Quarterly Report.docx\n", "Nothing contains exactly that. These names are similar.\n", exitFound},
-		{"qrtrlyrprt -exact", "", "", exitNothing},
-		{"ignored.js -exact", "", "", exitNothing},
-		{"search scan status -exact", "", "", exitNothing},
-		{"-exact -- -zz", "", "", exitNothing},
+		{"qrtrlyrprt", "docs/Quarterly Report.docx\n", "Nothing contains exactly that. These names are similar.\n" + old, exitFound},
+		{"qrtrlyrprt -exact", "", "Nothing found.\n" + old, exitNothing},
+		{"ignored.js -exact", "", "Nothing found.\n" + old, exitNothing},
+		{"search scan status -exact", "", "Nothing found.\n" + old, exitNothing},
+		{"-exact -- -zz", "", "Nothing found.\n" + old, exitNothing},
 	} {
-		if out, err := c.want(tt.code, strings.Fields(tt.args)...); out != tt.out || err != tt.err {
+		out, err := c.want(tt.code, strings.Fields(tt.args)...)
+		if err = date.ReplaceAllString(err, "DATE"); out != tt.out || err != tt.err {
 			t.Errorf("%s: got %q and %q, want %q and %q", tt.args, out, err, tt.out, tt.err)
 		}
 	}
@@ -211,6 +215,9 @@ func TestServe(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.eventually(exitNothing, "arrival")
+	if _, err := c.want(exitNothing, "arrival", "-exact"); err != "Nothing found.\n" {
+		t.Errorf("messages: %q", err)
+	}
 
 	if out, _ := c.want(exitFound, "serve"); out != filepath.ToSlash(page) {
 		t.Errorf("second server: %q, want %q", out, page)
